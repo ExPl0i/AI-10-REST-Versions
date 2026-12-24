@@ -1,0 +1,567 @@
+# Контракт версии 2 (Т4.Б3.2). Этот файл – договор с партнерами: сначала меняется он, потом код.
+#   python tools/contract.py         сравнить контракт и код
+#   python tools/stub.py             сервер-заглушка, который отвечает примерами из контракта
+openapi: 3.1.0
+info:
+  title: Бортовой журнал
+  version: 2.0.0
+  description: Автомобили и поездки. Время – в формате RFC 3339, расстояние – в километрах.
+servers:
+  - url: http://localhost:8080/api/v2
+    description: учебный стенд эксплуатации
+  - url: http://localhost:8090/api/v2
+    description: проверочный стенд
+tags:
+  - { name: cars, description: Автомобили }
+  - { name: trips, description: Поездки }
+  - { name: frames, description: Снимки и модель }
+  - { name: reports, description: Отчеты }
+
+paths:
+  /cars:
+    get:
+      operationId: list_cars
+      tags: [cars]
+      summary: Список автомобилей
+      responses:
+        "200":
+          description: Все автомобили по порядку номеров
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Car" }
+              example:
+                - { id: 1, plate: А123ВС42, model: ГАЗель, created_at: "2026-12-01T08:00:00Z" }
+    post:
+      operationId: create_car
+      tags: [cars]
+      summary: Добавить автомобиль
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewCar" }
+            example: { plate: А123ВС42, model: ГАЗель }
+      responses:
+        "201":
+          description: Автомобиль добавлен
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Car" }
+              example: { id: 1, plate: А123ВС42, model: ГАЗель, created_at: "2026-12-01T08:00:00Z" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /cars/{car_id}:
+    parameters:
+      - $ref: "#/components/parameters/CarId"
+    get:
+      operationId: read_car
+      tags: [cars]
+      summary: Автомобиль по номеру
+      responses:
+        "200":
+          description: Автомобиль
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Car" }
+              example: { id: 1, plate: А123ВС42, model: ГАЗель, created_at: "2026-12-01T08:00:00Z" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: delete_car
+      tags: [cars]
+      summary: Удалить автомобиль
+      responses:
+        "204":
+          description: Автомобиль удален
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /trips:
+    get:
+      operationId: list_trips
+      tags: [trips]
+      summary: Список поездок
+      description: Страница поездок. Адреса соседних страниц – в заголовке Link, rel="next" и rel="prev".
+      parameters:
+        - name: car_id
+          in: query
+          description: Только поездки этого автомобиля
+          schema: { type: integer, minimum: 1, maximum: 2147483647 }
+        - name: status
+          in: query
+          description: Только в этом состоянии
+          schema: { $ref: "#/components/schemas/Status" }
+        - name: started_from
+          in: query
+          description: Началась не раньше, время с часовым поясом
+          schema: { type: string, format: date-time }
+        - name: started_to
+          in: query
+          description: Началась раньше
+          schema: { type: string, format: date-time }
+        - name: min_distance_km
+          in: query
+          description: Проехала не меньше
+          schema: { type: number, minimum: 0, maximum: 2000 }
+        - name: sort
+          in: query
+          description: Поле сортировки, минус – по убыванию
+          schema:
+            type: string
+            enum: [started_at, -started_at, id, -id, distance_km, -distance_km]
+            default: -started_at
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница поездок
+          headers:
+            Link: { $ref: "#/components/headers/Link" }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Trip" }
+              example:
+                - { id: 12, car_id: 1, status: active, started_at: "2026-12-01T08:30:00Z",
+                    finished_at: null, distance_km: null, note: утро }
+        "400": { $ref: "#/components/responses/BadCursor" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    post:
+      operationId: create_trip
+      tags: [trips]
+      summary: Начать поездку
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewTrip" }
+            example: { car_id: 1, note: утро }
+      responses:
+        "201":
+          description: Поездка началась
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+              example: { id: 12, car_id: 1, status: active, started_at: "2026-12-01T08:30:00Z",
+                         finished_at: null, distance_km: null, note: утро }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /trips/{trip_id}:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    get:
+      operationId: read_trip
+      tags: [trips]
+      summary: Поездка по номеру
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Поездка
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControl" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+              example: { id: 12, car_id: 1, status: active, started_at: "2026-12-01T08:30:00Z",
+                         finished_at: null, distance_km: null, note: утро }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    patch:
+      operationId: patch_trip
+      tags: [trips]
+      summary: Изменить или завершить поездку
+      description: Частичное изменение, RFC 7396. Поля нет – останется прежним, null – удалится.
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/TripChange" }
+            example: { status: finished, distance_km: 12.5 }
+      responses:
+        "200":
+          description: Поездка после изменения
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+              example: { id: 12, car_id: 1, status: finished, started_at: "2026-12-01T08:30:00Z",
+                         finished_at: "2026-12-01T09:10:00Z", distance_km: 12.5, note: утро }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/Stale" }
+        "415": { $ref: "#/components/responses/WrongFormat" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "428": { $ref: "#/components/responses/ConditionRequired" }
+    delete:
+      operationId: delete_trip
+      tags: [trips]
+      summary: Удалить поездку
+      responses:
+        "204":
+          description: Поездка, ее снимки и отчет удалены
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /trips/{trip_id}/frames:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    get:
+      operationId: list_frames
+      tags: [frames]
+      summary: Снимки поездки
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница снимков по порядку номеров
+          headers:
+            Link: { $ref: "#/components/headers/Link" }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Frame" }
+              example:
+                - { id: 40, trip_id: 12, taken_at: "2026-12-01T08:31:00Z", label: 0, label_name: Стоп,
+                    confidence: 0.98, model_version: signs-cnn-1.0 }
+        "400": { $ref: "#/components/responses/BadCursor" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: create_frame
+      tags: [frames]
+      summary: Снимок с камеры во время поездки
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, contentMediaType: application/octet-stream }
+            example: файл снимка
+      responses:
+        "201":
+          description: Снимок сохранен, знак распознан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Frame" }
+              example: { id: 40, trip_id: 12, taken_at: "2026-12-01T08:31:00Z", label: 0, label_name: Стоп,
+                         confidence: 0.98, model_version: signs-cnn-1.0 }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /trips/{trip_id}/report:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    get:
+      operationId: read_report
+      tags: [reports]
+      summary: Отчет по поездке
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Отчет
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControl" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+              example: { trip_id: 12, car_plate: А001АА42, distance_km: 12.5, duration_s: 2400, frames: 3,
+                         signs: { Стоп: 2 }, stop_signs: 2, avg_confidence: 0.97, uncertain_frames: 0,
+                         created_at: "2026-12-01T09:10:01Z" }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /frames/{frame_id}/image:
+    parameters:
+      - $ref: "#/components/parameters/FrameId"
+    get:
+      operationId: read_frame_image
+      tags: [frames]
+      summary: Файл снимка
+      description: Файл не меняется никогда, копию можно хранить год.
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Снимок
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControl" }
+          content:
+            image/png:
+              schema: { type: string }
+              example: файл снимка
+        "304": { $ref: "#/components/responses/NotModified" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /model:
+    get:
+      operationId: read_model
+      tags: [frames]
+      summary: Паспорт модели
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Паспорт модели, которая распознает знаки
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControl" }
+          content:
+            application/json:
+              schema: { type: object }
+              example: { version: signs-cnn-1.0 }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+components:
+  parameters:
+    FrameId:
+      name: frame_id
+      in: path
+      required: true
+      description: Номер снимка
+      schema: { type: integer, minimum: 1, maximum: 2147483647 }
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: Метка ETag копии, которая у вас уже есть
+      schema: { type: string }
+    IfMatch:
+      name: If-Match
+      in: header
+      description: Метка ETag версии, которую вы меняли. Без нее – ответ 428
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Свой ключ запроса. Повтор с тем же ключом не создаст вторую поездку
+      schema: { type: string, maxLength: 64, pattern: "^[!-~]+$" }
+    Limit:
+      name: limit
+      in: query
+      description: Сколько записей на странице
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Откуда продолжить. Берется из заголовка Link, разбирать его не нужно
+      schema: { type: string, maxLength: 300 }
+    CarId:
+      name: car_id
+      in: path
+      required: true
+      description: Номер автомобиля
+      schema: { type: integer, minimum: 1, maximum: 2147483647 }
+    TripId:
+      name: trip_id
+      in: path
+      required: true
+      description: Номер поездки
+      schema: { type: integer, minimum: 1, maximum: 2147483647 }
+
+  headers:
+    IdempotentReplayed:
+      description: Есть только у повтора с тем же Idempotency-Key, поездка создана раньше
+      schema: { type: string, enum: ["true"] }
+      example: "true"
+    ETag:
+      description: Метка версии ресурса
+      schema: { type: string }
+      example: '"3f1c0a9be27d5e60"'
+    CacheControl:
+      description: Можно ли хранить копию и когда спрашивать заново
+      schema: { type: string }
+      example: private, no-cache
+    Link:
+      description: Соседние страницы, RFC 8288. Адреса относительные
+      schema: { type: string }
+      example: <?limit=50&cursor=eyJpZCI6IDV9.3f1c0a9be27d5e60>; rel="next"
+    Location:
+      description: Адрес нового ресурса
+      schema: { type: string }
+
+  schemas:
+    NewCar:
+      type: object
+      required: [plate]
+      properties:
+        plate: { type: string, minLength: 1, maxLength: 12, pattern: '^[^\x00-\x1f]*$', description: Государственный номер }
+        model: { type: string, maxLength: 60, pattern: '^[^\x00-\x1f]*$', default: "", description: Марка и модель }
+    Car:
+      type: object
+      required: [id, plate, model, created_at]
+      properties:
+        id: { type: integer }
+        plate: { type: string }
+        model: { type: string }
+        created_at: { type: string, format: date-time }
+    Status:
+      type: string
+      enum: [active, finished, cancelled]
+      description: active – идет, finished – завершена, cancelled – отменена
+    NewTrip:
+      type: object
+      required: [car_id]
+      properties:
+        car_id: { type: integer, minimum: 1, maximum: 2147483647 }
+        note: { type: string, maxLength: 200, pattern: '^[^\x00-\x1f]*$', default: "" }
+    TripChange:
+      type: object
+      properties:
+        status: { $ref: "#/components/schemas/Status" }
+        distance_km: { type: [number, "null"], exclusiveMinimum: 0, maximum: 2000 }
+        note: { type: [string, "null"], maxLength: 200, pattern: '^[^\x00-\x1f]*$' }
+    Trip:
+      type: object
+      required: [id, car_id, status, started_at, finished_at, distance_km, note]
+      properties:
+        id: { type: integer }
+        car_id: { type: integer }
+        status: { $ref: "#/components/schemas/Status" }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        distance_km: { type: [number, "null"] }
+        note: { type: string }
+    Frame:
+      type: object
+      required: [id, trip_id, taken_at, label, label_name, confidence, model_version]
+      properties:
+        id: { type: integer }
+        trip_id: { type: integer }
+        taken_at: { type: string, format: date-time }
+        label: { type: integer, description: Номер класса знака }
+        label_name: { type: string }
+        confidence: { type: number }
+        model_version: { type: string }
+    Problem:
+      type: object
+      description: Описание проблемы, RFC 9457
+      required: [type, title, status, detail, instance]
+      properties:
+        type: { type: string, description: Тип ошибки. По этому адресу есть пояснение }
+        title: { type: string, description: Что случилось, одинаково для всех ошибок типа }
+        status: { type: integer }
+        detail: { type: string, description: Подробности этого случая }
+        instance: { type: string, description: Адрес запроса }
+        errors:
+          type: array
+          description: Неверные поля
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
+        service: { type: string, description: Какая часть системы не ответила }
+        request_id: { type: string, description: Номер запроса для обращения к нам }
+    Report:
+      type: object
+      required: [trip_id, car_plate, distance_km, duration_s, frames, signs, stop_signs, avg_confidence,
+                 uncertain_frames, created_at]
+      properties:
+        trip_id: { type: integer }
+        car_plate: { type: string }
+        distance_km: { type: number }
+        duration_s: { type: number, description: Длительность поездки в секундах }
+        frames: { type: integer, description: Сколько снимков пришло }
+        signs: { type: object, description: Сколько раз встретился каждый знак }
+        stop_signs: { type: integer }
+        avg_confidence: { type: [number, "null"] }
+        uncertain_frames: { type: integer }
+        created_at: { type: string, format: date-time }
+
+
+  responses:
+    BadCursor:
+      description: Курсор испорчен или взят из другого запроса, начните с первой страницы
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: /api/v2/problems/bad-cursor, title: Курсор не подходит, status: 400,
+                     detail: Курсор испорчен. Начните с первой страницы, instance: /api/v2/trips }
+    NotFound:
+      description: Такого ресурса нет
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: /api/v2/problems/not-found, title: Такого ресурса нет, status: 404,
+                     detail: Поездки 12 нет, instance: /api/v2/trips/12 }
+    Conflict:
+      description: Состояние ресурса не допускает этот запрос
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: /api/v2/problems/wrong-transition, title: Поездку нельзя перевести в это состояние, status: 409,
+                     detail: Из состояния finished нельзя перейти в active, instance: /api/v2/trips/12 }
+    Stale:
+      description: Ресурс изменился после того, как клиент его прочитал
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: /api/v2/problems/stale, title: "Ресурс изменился, пока вы его редактировали", status: 412,
+                     detail: Поездку 12 уже изменил кто-то другой, instance: /api/v2/trips/12 }
+    WrongFormat:
+      description: Формат тела не поддерживается
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: /api/v2/problems/wrong-format, title: Формат тела не поддерживается, status: 415,
+                     detail: Ожидается application/merge-patch+json, instance: /api/v2/trips/12 }
+    Invalid:
+      description: Значения в запросе неверные
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: /api/v2/problems/invalid-request, title: Значения в запросе неверные, status: 422,
+                     detail: "Неверно: body.car_id", instance: /api/v2/trips,
+                     errors: [{ field: body.car_id, message: Input should be greater than or equal to 1 }] }
+    ConditionRequired:
+      description: Изменение без условия не принимается
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: /api/v2/problems/condition-required, title: Изменение без условия не принимается, status: 428,
+                     detail: Нужен заголовок If-Match с меткой ETag этой поездки, instance: /api/v2/trips/12 }
+    Unavailable:
+      description: Соседний сервис не ответил, запрос можно повторить
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: /api/v2/problems/service-unavailable, title: Часть системы не отвечает, status: 503,
+                     detail: сервис vision недоступен, instance: /api/v2/trips/12, service: vision }
+    NotModified:
+      description: Копия клиента не устарела, тела нет
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
